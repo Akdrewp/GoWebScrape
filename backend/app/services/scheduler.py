@@ -9,6 +9,7 @@ from uuid import UUID
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 from app.domain.models import Connection
+from app.queue.base import JobQueue
 from app.repositories.base import RepositoryBundle
 from app.services.pipeline import run_service
 
@@ -16,8 +17,13 @@ logger = logging.getLogger("scheduler")
 
 
 class SchedulerService:
-    def __init__(self, repos_factory: Callable[[], AsyncIterator[RepositoryBundle]]) -> None:
+    def __init__(
+        self,
+        repos_factory: Callable[[], AsyncIterator[RepositoryBundle]],
+        queue: JobQueue | None = None,
+    ) -> None:
         self._repos_factory = repos_factory
+        self._queue = queue
         self._scheduler = AsyncIOScheduler()
 
     async def start(self) -> None:
@@ -58,14 +64,18 @@ class SchedulerService:
     async def _run_job(self, connection_id: UUID) -> None:
         async for repos in self._repos_factory():
             try:
-                run = await run_service.execute_connection(repos, connection_id)
-                logger.info(
-                    "Scheduled run for %s finished: status=%s llm_called=%s (%dms)",
-                    connection_id,
-                    run.status,
-                    run.llm_called,
-                    run.duration_ms,
-                )
+                if self._queue is not None:
+                    await self._queue.enqueue(repos, connection_id)
+                    logger.info("Enqueued scheduled job for %s", connection_id)
+                else:
+                    run = await run_service.execute_connection(repos, connection_id)
+                    logger.info(
+                        "Scheduled run for %s finished: status=%s llm_called=%s (%dms)",
+                        connection_id,
+                        run.status,
+                        run.llm_called,
+                        run.duration_ms,
+                    )
             except Exception:
                 logger.exception("Scheduled run failed for %s", connection_id)
             break

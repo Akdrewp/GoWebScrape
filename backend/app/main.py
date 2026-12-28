@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.deps import get_repos
+from app.api.deps import get_queue, get_repos
 from app.api.v1 import connections, llm_providers, resources, schemas
 from app.config import settings
 
@@ -21,18 +21,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await init_db()
 
     scheduler = None
-    try:
-        from app.services.scheduler import SchedulerService
+    if settings.queue_backend == "inline":
+        try:
+            from app.services.scheduler import SchedulerService
 
-        scheduler = SchedulerService(get_repos)
-        await scheduler.start()
-    except ImportError:
-        scheduler = None
+            scheduler = SchedulerService(get_repos, queue=get_queue())
+            await scheduler.start()
+        except ImportError:
+            scheduler = None
 
     app.state.scheduler = scheduler
     yield
     if scheduler is not None:
         scheduler.shutdown()
+    await get_queue().close()
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)

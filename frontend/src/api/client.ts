@@ -100,6 +100,8 @@ export const api = {
   getConnection: (id: string) => request<Connection>(`/connections/${id}`),
   createConnection: (data: Omit<Connection, "id" | "last_hash" | "last_checked_at">) =>
     request<Connection>("/connections", { method: "POST", body: JSON.stringify(data) }),
+  updateConnection: (id: string, data: Partial<Omit<Connection, "id">>) =>
+    request<Connection>(`/connections/${id}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteConnection: (id: string) => request<void>(`/connections/${id}`, { method: "DELETE" }),
   runConnection: (id: string, force = false) =>
     request<ExtractionRun>(`/connections/${id}/run?force=${force}`, { method: "POST" }),

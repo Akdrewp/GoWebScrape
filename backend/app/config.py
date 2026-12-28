@@ -16,7 +16,10 @@ class Settings(BaseSettings):
 
     app_name: str = "AI Webscraper"
     storage_backend: Literal["postgres", "memory"] = "postgres"
+    queue_backend: Literal["inline", "redis"] = "inline"
     database_url: str = "postgresql+asyncpg://webscraper:webscraper@localhost:5432/webscraper"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_queue_key: str = "webscraper:jobs"
     cors_origins: list[str] = ["http://localhost:5173"]
 
 

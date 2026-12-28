@@ -9,6 +9,9 @@ export default function ConnectionDetail() {
   const [extractor, setExtractor] = useState<Extractor | null>(null);
   const [selectedA, setSelectedA] = useState<string>("");
   const [selectedB, setSelectedB] = useState<string>("");
+  const [intervalSec, setIntervalSec] = useState<string>("");
+  const [enabled, setEnabled] = useState<boolean>(true);
+  const [savingSchedule, setSavingSchedule] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -16,6 +19,8 @@ export default function ConnectionDetail() {
     if (!id) return;
     const [c, r] = await Promise.all([api.getConnection(id), api.listRuns(id)]);
     setConn(c);
+    setIntervalSec(c.schedule_interval_seconds ? String(c.schedule_interval_seconds) : "");
+    setEnabled(c.enabled);
     setRuns(r);
     if (r[0] && !selectedA) setSelectedA(r[0].id);
     if (r[1] && !selectedB) setSelectedB(r[1].id);
@@ -45,6 +50,23 @@ export default function ConnectionDetail() {
     }
   };
 
+  const handleSaveSchedule = async () => {
+    if (!id) return;
+    setSavingSchedule(true);
+    setError(null);
+    try {
+      const updated = await api.updateConnection(id, {
+        schedule_interval_seconds: intervalSec ? Number(intervalSec) : null,
+        enabled,
+      });
+      setConn(updated);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setSavingSchedule(false);
+    }
+  };
+
   const runA = runs.find((r) => r.id === selectedA);
   const runB = runs.find((r) => r.id === selectedB);
 
@@ -63,6 +85,35 @@ export default function ConnectionDetail() {
       </div>
 
       {error && <div className="error">{error}</div>}
+
+      <div className="card">
+        <div className="row" style={{ marginBottom: 0 }}>
+          <div>
+            <label>Auto-run every (seconds, blank = manual)</label>
+            <input
+              type="number"
+              min={5}
+              value={intervalSec}
+              onChange={(e) => setIntervalSec(e.target.value)}
+              placeholder="e.g. 60"
+            />
+          </div>
+          <label style={{ flex: 0, display: "flex", alignItems: "center", gap: 6, margin: "0 0 8px" }}>
+            <input
+              type="checkbox"
+              style={{ width: "auto" }}
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            Enabled
+          </label>
+          <div style={{ flex: 0 }}>
+            <button className="primary" disabled={savingSchedule} onClick={handleSaveSchedule}>
+              {savingSchedule ? "Saving..." : "Save Schedule"}
+            </button>
+          </div>
+        </div>
+      </div>
 
       <h2>Run History</h2>
       <table>

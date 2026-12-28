@@ -5,9 +5,9 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
-from app.api.deps import get_repos
+from app.api.deps import get_queue, get_repos
 from app.domain.models import (
     Connection,
     ConnectionCreate,
@@ -15,8 +15,8 @@ from app.domain.models import (
     ExtractionRun,
     Extractor,
 )
+from app.queue.base import JobQueue
 from app.repositories.base import RepositoryBundle
-from app.services.pipeline import run_service
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 
@@ -85,14 +85,22 @@ async def delete_connection(
     _remove_from_scheduler(request, connection_id)
 
 
-@router.post("/{connection_id}/run", response_model=ExtractionRun)
+@router.post("/{connection_id}/run")
 async def run_connection(
     connection_id: UUID,
+    response: Response,
     force: bool = Query(default=False),
     repos: RepositoryBundle = Depends(get_repos),
-) -> ExtractionRun:
+    queue: JobQueue = Depends(get_queue),
+) -> ExtractionRun | dict[str, Any]:
+    if not await repos.connections.get(connection_id):
+        raise HTTPException(status_code=404, detail="Connection not found")
     try:
-        return await run_service.execute_connection(repos, connection_id, force=force)
+        run = await queue.enqueue(repos, connection_id, force=force)
+        if run is None:
+            response.status_code = status.HTTP_202_ACCEPTED
+            return {"queued": True, "connection_id": str(connection_id), "force": force}
+        return run
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
