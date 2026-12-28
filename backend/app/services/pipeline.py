@@ -133,12 +133,16 @@ def route_after_extractor(state: PipelineState) -> Literal["generate_extractor",
 def generate_extractor(state: PipelineState) -> dict:
     max_attempts = 3
     schema_json = json.dumps(state["schema"], indent=2)
-    llm = build_chat_model(state["provider"])
 
     last_error = state.get("extractor_error")
     last_code = ""
 
     for attempt in range(1, max_attempts + 1):
+        provider = state["provider"]
+        if attempt > 1 and provider.temperature == 0:
+            provider = provider.model_copy(update={"temperature": 0.2})
+        llm = build_chat_model(provider)
+
         feedback = ""
         if last_error:
             feedback = f"\nPrevious attempt failed with error: {last_error}\n"
@@ -150,10 +154,11 @@ def generate_extractor(state: PipelineState) -> dict:
             "(prefer `re` or `json` over complex stateful `HTMLParser` classes) that defines:\n"
             "    def extract(raw_data: str) -> dict:\n\n"
             "Return ONLY the Python code (inside a single ```python code block), with no explanation.\n"
-            "The function must parse the raw resource data below and return a dict "
-            "strictly matching the Target JSON Schema.\n"
-            "Do NOT hardcode the sample values — parse them dynamically from `raw_data` "
-            "so the function keeps working when the content changes.\n"
+            "Inspect the EXACT tags, attributes, and quote styles (' vs \") in Sample Raw Resource "
+            "before writing your regexes — do NOT guess attribute names or quote styles.\n"
+            "For HTML tags, prefer flexible patterns like `r\"<h1[^>]*>(.*?)</h1>\"` or `['\"]` for quotes.\n"
+            "The function must return a dict strictly matching the Target JSON Schema, with NO null required fields.\n"
+            "Do NOT hardcode the sample values — parse them dynamically from `raw_data`.\n"
             f"{feedback}\n"
             f"Target JSON Schema:\n{schema_json}\n\n"
             f"Sample Raw Resource:\n{state['raw_data'][:15_000]}"
@@ -167,7 +172,10 @@ def generate_extractor(state: PipelineState) -> dict:
             result = _exec_extractor(code, state["raw_data"])
             errors = validate_against_schema(result, state["schema"])
             if errors:
-                raise ValueError(f"Schema validation failed: {'; '.join(errors)}")
+                raise ValueError(
+                    f"Schema validation failed: {'; '.join(errors)}. "
+                    f"Actual output was: {json.dumps(result)[:500]}"
+                )
             return {
                 "extractor_ok": True,
                 "extractor_error": None,
@@ -293,6 +301,9 @@ class RunService:
         except Exception as exc:
             duration_ms = int((time.monotonic() - t0) * 1000)
             await repos.connections.update(conn.id, ConnectionUpdate(last_checked_at=utcnow()))
+            llm_was_called = "Failed to generate a valid extractor" in str(exc) or (
+                conn.mode == ExtractionMode.LLM and not isinstance(exc, httpx.HTTPError)
+            )
             return await repos.runs.create(
                 ExtractionRunCreate(
                     connection_id=conn.id,
@@ -301,7 +312,7 @@ class RunService:
                     content_hash=conn.last_hash or "",
                     error_message=f"{type(exc).__name__}: {exc}",
                     duration_ms=duration_ms,
-                    llm_called=False,
+                    llm_called=llm_was_called,
                 )
             )
 
