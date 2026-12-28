@@ -1,0 +1,115 @@
+{
+  "status-page-schema": {
+    "title": "StatusPageSummary",
+    "description": "Structured summary of a service status resource.",
+    "type": "object",
+    "properties": {
+      "service_name": {
+        "type": "string",
+        "description": "Name of the service or status page."
+      },
+      "status": {
+        "type": "string",
+        "description": "Current operational status."
+      },
+      "summary": {
+        "type": "string",
+        "description": "Short summary of the current announcements."
+      },
+      "announcements": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "List of announcements found in the resource."
+      }
+    },
+    "required": [
+      "service_name",
+      "status",
+      "summary",
+      "announcements"
+    ]
+  },
+  "product-catalog-schema": {
+    "title": "ProductCatalog",
+    "description": "Structured list of products from a store catalog page.",
+    "type": "object",
+    "properties": {
+      "store_name": {
+        "type": "string",
+        "description": "Name of the store."
+      },
+      "products": {
+        "type": "array",
+        "description": "List of products in the catalog.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "Product name."
+            },
+            "price": {
+              "type": "number",
+              "description": "Numeric product price (float, no currency symbol)."
+            },
+            "in_stock": {
+              "type": "boolean",
+              "description": "True if the product is in stock/available, False otherwise."
+            }
+          },
+          "required": [
+            "name",
+            "price",
+            "in_stock"
+          ]
+        }
+      }
+    },
+    "required": [
+      "store_name",
+      "products"
+    ]
+  },
+  "news-feed-schema": {
+    "title": "NewsFeedSummary",
+    "description": "Structured summary of top stories from a news RSS feed.",
+    "type": "object",
+    "properties": {
+      "feed_title": {
+        "type": "string",
+        "description": "Title of the news feed."
+      },
+      "top_stories": {
+        "type": "array",
+        "description": "List of the top news stories in the feed.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "headline": {
+              "type": "string",
+              "description": "Story headline."
+            },
+            "summary": {
+              "type": "string",
+              "description": "Brief summary of the story."
+            },
+            "published_at": {
+              "type": "string",
+              "description": "Publication date/time if present."
+            }
+          },
+          "required": [
+            "headline",
+            "summary"
+          ]
+        }
+      }
+    },
+    "required": [
+      "feed_title",
+      "top_stories"
+    ]
+  }
+}

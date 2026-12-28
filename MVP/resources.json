@@ -1,0 +1,11 @@
+{
+  "local-test-resource": {
+    "url": "http://127.0.0.1:8000/resource"
+  },
+  "local-products": {
+    "url": "http://127.0.0.1:8000/products"
+  },
+  "bbc-news-rss": {
+    "url": "https://feeds.bbci.co.uk/news/rss.xml"
+  }
+}

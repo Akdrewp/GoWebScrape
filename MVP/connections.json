@@ -1,0 +1,20 @@
+[
+  {
+    "id": "local-status-check",
+    "resource_id": "local-test-resource",
+    "schema_id": "status-page-schema",
+    "mode": "llm"
+  },
+  {
+    "id": "local-products",
+    "resource_id": "local-products",
+    "schema_id": "product-catalog-schema",
+    "mode": "extractor"
+  },
+  {
+    "id": "bbc-news-feed",
+    "resource_id": "bbc-news-rss",
+    "schema_id": "news-feed-schema",
+    "mode": "llm"
+  }
+]
