@@ -28,12 +28,9 @@ SIMPLE_SCHEMA = {
 }
 
 VALID_EXTRACTOR = (
-    "```python\n"
-    "import re\n"
-    "def extract(raw_data: str) -> dict:\n"
-    "    m = re.search(r'<h1>(.*?)</h1>', raw_data)\n"
-    "    return {'title': m.group(1) if m else ''}\n"
-    "```"
+    '```json\n'
+    '{"format": "html", "fields": {"title": {"selector": "h1"}}}\n'
+    '```'
 )
 
 
@@ -125,18 +122,18 @@ def test_extractor_self_heal_with_retry_feedback() -> None:
     async def _run() -> None:
         repos = MemoryRepositoryBundle()
         conn = await _seed_connection(repos, ExtractionMode.EXTRACTOR)
-        # Seed a broken extractor that raises RuntimeError
+        # Seed a broken extractor that points to a missing selector
         await repos.extractors.save_new_active(
             ExtractorCreate(
                 connection_id=conn.id,
-                code="def extract(raw_data: str) -> dict:\n    raise RuntimeError('old layout broken')\n",
+                code='{"format": "html", "fields": {"title": {"selector": "h2.missing"}}}',
             )
         )
 
         mock_llm = MagicMock()
-        # Attempt 1 returns invalid syntax; Attempt 2 returns valid extractor
+        # Attempt 1 returns invalid JSON; Attempt 2 returns valid declarative extractor
         mock_llm.invoke.side_effect = [
-            MagicMock(content="def extract(raw_data): return {broken"),
+            MagicMock(content="{not valid json"),
             MagicMock(content=VALID_EXTRACTOR),
         ]
 
@@ -153,9 +150,9 @@ def test_extractor_self_heal_with_retry_feedback() -> None:
             assert run.llm_called is True
             assert run.structured_output == {"title": "Healed!"}
             assert mock_llm.invoke.call_count == 2
-            # Second prompt should include the SyntaxError feedback
+            # Second prompt should include the JSONDecodeError feedback
             second_prompt = mock_llm.invoke.call_args_list[1].args[0]
-            assert "SyntaxError" in second_prompt
+            assert "JSONDecodeError" in second_prompt
             assert (await repos.extractors.get_active(conn.id)).version == 2
 
     asyncio.run(_run())

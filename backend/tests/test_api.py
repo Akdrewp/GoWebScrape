@@ -92,14 +92,7 @@ def test_api_end_to_end_crud_masking_and_run() -> None:
 
         mock_llm = MagicMock()
         mock_llm.invoke.return_value = MagicMock(
-            content=(
-                "```python\n"
-                "import re\n"
-                "def extract(raw_data: str) -> dict:\n"
-                "    m = re.search(r'<h1>(.*?)</h1>', raw_data)\n"
-                "    return {'title': m.group(1) if m else ''}\n"
-                "```"
-            )
+            content='```json\n{"format": "html", "fields": {"title": {"selector": "h1"}}}\n```'
         )
 
         with (
@@ -125,6 +118,6 @@ def test_api_end_to_end_crud_masking_and_run() -> None:
         ext = client.get(f"/api/v1/connections/{conn['id']}/extractor")
         assert ext.status_code == 200
         assert ext.json()["version"] == 1
-        assert "def extract" in ext.json()["code"]
+        assert '"format": "html"' in ext.json()["code"]
     finally:
         app.dependency_overrides.clear()

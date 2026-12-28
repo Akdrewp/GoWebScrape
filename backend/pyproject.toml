@@ -11,6 +11,7 @@ dependencies = [
     "pydantic>=2.10.0",
     "pydantic-settings>=2.6.0",
     "httpx>=0.28.0",
+    "beautifulsoup4>=4.12.0",
     "apscheduler>=3.10.4",
     "langchain>=0.3.0",
     "langgraph>=0.2.0",
@@ -27,3 +28,7 @@ dev = [
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+markers = [
+    "postgres: tests requiring a live PostgreSQL database",
+    "e2e: end-to-end tests requiring live backend API, Postgres, Ollama, and test_server",
+]

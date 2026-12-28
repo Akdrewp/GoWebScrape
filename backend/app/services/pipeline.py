@@ -25,6 +25,7 @@ from app.domain.models import (
     utcnow,
 )
 from app.repositories.base import RepositoryBundle
+from app.services.extractor import run_declarative_extractor
 from app.services.llm import build_chat_model
 from app.services.validator import validate_against_schema
 
@@ -53,25 +54,44 @@ class PipelineState(TypedDict):
     structured_response: dict[str, Any] | None
 
 
-def _strip_code_fences(code: str) -> str:
-    code = code.strip()
-    fenced = re.search(r"```(?:python|py)?\s*\n(.*?)```", code, flags=re.S | re.I)
+def _compact_json_sample(obj: Any, max_list: int = 2, max_str: int = 120) -> Any:
+    """Shrink large JSON payloads into a small, structurally complete sample for the LLM."""
+    if isinstance(obj, dict):
+        return {k: _compact_json_sample(v, max_list, max_str) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_compact_json_sample(item, max_list, max_str) for item in obj[:max_list]]
+    if isinstance(obj, str) and len(obj) > max_str:
+        return obj[:max_str] + "..."
+    return obj
+
+
+def _prepare_sample(raw_data: str, max_chars: int = 6_000) -> str:
+    stripped = raw_data.strip()
+    if stripped.startswith(("{", "[")):
+        try:
+            parsed = json.loads(stripped)
+            compacted = _compact_json_sample(parsed)
+            return json.dumps(compacted, indent=2)[:max_chars]
+        except Exception:
+            pass
+    return raw_data[:max_chars]
+
+
+def _strip_json_fences(text: str) -> str:
+    text = text.strip()
+    fenced = re.search(r"```(?:json)?\s*\n(.*?)```", text, flags=re.S | re.I)
     if fenced:
-        code = fenced.group(1).strip()
-    elif code.startswith("```"):
-        code = re.sub(r"^```[a-zA-Z]*\n?", "", code)
-        code = re.sub(r"\n?```$", "", code).strip()
-    code = re.sub(r"^(?:python|py)\s*\n", "", code, flags=re.I)
-    return code.strip() + "\n"
+        return fenced.group(1).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return text[start : end + 1].strip()
+    return text
 
 
-def _exec_extractor(code: str, raw_data: str) -> dict[str, Any]:
-    namespace: dict[str, Any] = {}
-    exec(code, namespace)  # noqa: S102
-    fn = namespace.get("extract")
-    if not callable(fn):
-        raise ValueError("Extractor module does not define a callable `extract(raw_data)`")
-    return fn(raw_data)
+def _run_spec_json(spec_json: str, raw_data: str) -> dict[str, Any]:
+    spec = json.loads(spec_json)
+    return run_declarative_extractor(spec, raw_data)
 
 
 def fetch_resource(state: PipelineState) -> dict:
@@ -107,11 +127,11 @@ def route_on_change(state: PipelineState) -> Literal["run_extractor", "llm_extra
 
 
 def run_extractor(state: PipelineState) -> dict:
-    code = state.get("cached_extractor_code")
-    if not code:
+    spec_json = state.get("cached_extractor_code")
+    if not spec_json:
         return {"extractor_ok": False, "extractor_error": "No cached extractor yet"}
     try:
-        result = _exec_extractor(code, state["raw_data"])
+        result = _run_spec_json(spec_json, state["raw_data"])
         errors = validate_against_schema(result, state["schema"])
         if errors:
             return {"extractor_ok": False, "extractor_error": "; ".join(errors)}
@@ -135,7 +155,7 @@ def generate_extractor(state: PipelineState) -> dict:
     schema_json = json.dumps(state["schema"], indent=2)
 
     last_error = state.get("extractor_error")
-    last_code = ""
+    last_spec = ""
 
     for attempt in range(1, max_attempts + 1):
         provider = state["provider"]
@@ -146,47 +166,87 @@ def generate_extractor(state: PipelineState) -> dict:
         feedback = ""
         if last_error:
             feedback = f"\nPrevious attempt failed with error: {last_error}\n"
-            if last_code:
-                feedback += f"Previous broken code:\n{last_code}\nFix the bug above.\n"
+            if last_spec:
+                feedback += f"Previous broken extractor spec:\n{last_spec}\nFix the spec above.\n"
+
+        sample = _prepare_sample(state["raw_data"])
+        is_json = state["raw_data"].lstrip().startswith(("{", "["))
+        format_example = (
+            'Example JSON extractor spec:\n'
+            '{\n'
+            '  "format": "json",\n'
+            '  "fields": {\n'
+            '    "source": {"const": "Remotive"},\n'
+            '    "jobs": {\n'
+            '      "path": "jobs",\n'
+            '      "each": {\n'
+            '        "title": {"path": "title"},\n'
+            '        "company": {"path": "company_name"},\n'
+            '        "url": {"path": "url"},\n'
+            '        "description": {"path": "description", "transform": "strip_html"}\n'
+            '      }\n'
+            '    }\n'
+            '  }\n'
+            '}\n'
+            if is_json
+            else (
+                'Example HTML extractor spec:\n'
+                '{\n'
+                '  "format": "html",\n'
+                '  "fields": {\n'
+                '    "store_name": {"selector": "h1#store"},\n'
+                '    "products": {\n'
+                '      "selector": "div.product",\n'
+                '      "each": {\n'
+                '        "name": {"selector": ".name"},\n'
+                '        "price": {"selector": ".price", "transform": "to_float"},\n'
+                '        "in_stock": {"selector": ".stock", "transform": "to_bool"}\n'
+                '      }\n'
+                '    }\n'
+                '  }\n'
+                '}\n'
+            )
+        )
 
         prompt = (
-            "Write a simple, clean Python module using ONLY the Python standard library "
-            "(prefer `re` or `json` over complex stateful `HTMLParser` classes) that defines:\n"
-            "    def extract(raw_data: str) -> dict:\n\n"
-            "Return ONLY the Python code (inside a single ```python code block), with no explanation.\n"
-            "Inspect the EXACT tags, attributes, and quote styles (' vs \") in Sample Raw Resource "
-            "before writing your regexes — do NOT guess attribute names or quote styles.\n"
-            "For HTML tags, prefer flexible patterns like `r\"<h1[^>]*>(.*?)</h1>\"` or `['\"]` for quotes.\n"
-            "The function must return a dict strictly matching the Target JSON Schema, with NO null required fields.\n"
-            "Do NOT hardcode the sample values — parse them dynamically from `raw_data`.\n"
+            "Write a declarative JSON extractor spec (NOT Python code) that maps the Sample Raw Resource "
+            "into the Target JSON Schema.\n"
+            "Return ONLY a single valid JSON object (inside ```json ... ```), with no explanation.\n"
+            "Supported rule keys: `path` (dot-path for JSON), `selector` (CSS selector for HTML/XML), "
+            "`attr` (optional HTML attribute like `href`), `const` (static string when not in source), "
+            "`each` (nested field map for arrays), `all: true` (array of primitives), and optional `transform` "
+            "(`trim`, `strip_html`, `to_float`, `to_int`, `to_bool`).\n"
+            f"{format_example}"
             f"{feedback}\n"
             f"Target JSON Schema:\n{schema_json}\n\n"
-            f"Sample Raw Resource:\n{state['raw_data'][:15_000]}"
+            f"Sample Raw Resource:\n{sample}"
         )
 
         response = llm.invoke(prompt)
         raw_content = response.content if isinstance(response.content, str) else str(response.content)
-        code = _strip_code_fences(raw_content)
+        spec_str = _strip_json_fences(raw_content)
 
         try:
-            result = _exec_extractor(code, state["raw_data"])
+            spec = json.loads(spec_str)
+            result = run_declarative_extractor(spec, state["raw_data"])
             errors = validate_against_schema(result, state["schema"])
             if errors:
                 raise ValueError(
                     f"Schema validation failed: {'; '.join(errors)}. "
                     f"Actual output was: {json.dumps(result)[:500]}"
                 )
+            pretty_spec = json.dumps(spec, indent=2)
             return {
                 "extractor_ok": True,
                 "extractor_error": None,
-                "generated_extractor_code": code,
+                "generated_extractor_code": pretty_spec,
                 "structured_response": result,
                 "status": RunStatus.HEALED,
                 "llm_called": True,
             }
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {exc}"
-            last_code = code
+            last_spec = spec_str
             logger.warning("Extractor generation attempt %d/%d failed: %s", attempt, max_attempts, last_error)
 
     raise RuntimeError(f"Failed to generate a valid extractor after {max_attempts} attempts: {last_error}")
