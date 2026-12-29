@@ -57,14 +57,14 @@ Benchmarked with [benchmark/stress_test.py](benchmark/stress_test.py) across **5
 
 ![500-Connection Worker Optimization Benchmarks](benchmark/benchmark_500.png)
 
-**Graph Description:** The left panel compares steady-state throughput (jobs/sec) across 1, 3, and 6 workers for each isolated optimization during a 500-connection mutated-content burst (**15,000 / 15,000 jobs passed, 0 failures**). The right panel compares median per-job latency (`p50 ms`): reusing a shared `httpx.AsyncClient` keep-alive pool (`HTTP Pool`) cuts per-job latency from **13ms to 1ms** and scales up to **115.3 jobs/s** at 6 workers, while combining all three optimizations (`All 3 Combined`) lets a **single worker** hit **113.8 jobs/s** (matching 6 workers of `HTTP Pool`) and drains the Redis queue to **Peak Q = 11** at 6 workers.
+**Graph Description:** The left panel compares steady-state throughput (jobs/sec) across 1, 3, and 6 workers for each isolated optimization during a 500-connection mutated-content burst (**15,000 / 15,000 jobs passed, 0 failures**). The middle panel compares median per-job latency (`p50 ms`), where reusing a shared `httpx.AsyncClient` keep-alive pool (`HTTP Pool`) cuts latency from **13ms to 1ms** and scales up to **115.3 jobs/s** at 6 workers. The right panel contrasts **`p50` vs. `p99` tail latency** on the 500-connection vLLM + tuned-worker runs, highlighting how `p99` exposes DB connection pool queuing (`1.9–2.2s` tail vs `9–21ms` median) while vLLM cold starts stay bounded at `p99 = 7.4–7.5s`.
 
 ### Part A: Cold-Start LLM Extractor Generation (500 Unique Connections, vLLM, `llm_slots=16`)
 
-| Workers | Cold Start Wall | Throughput | p50 Latency | Unchanged / Mutated (0 LLM) | Errors |
+| Workers | Cold Start Wall | Throughput | p50 / p99 Latency | Unchanged / Mutated (0 LLM, p50 / p99) | Errors |
 |---:|---|---|---|---|---|
-| **3 Workers** | 171.0s | **2.92 jobs/s** | 4,765ms | 107.8 / 107.8 jobs/s (p50 8–9ms) | `0f / 0t` |
-| **6 Workers** | 172.1s | **2.90 jobs/s** | 4,782ms | 108.5 / 105.4 jobs/s (p50 14–21ms) | `0f / 0t` |
+| **3 Workers** | 171.0s | **2.92 jobs/s** | 4.77s / **7.44s** | 107.8 / 107.8 jobs/s (`8–9ms` / `1.28–1.91s`) | `0f / 0t` |
+| **6 Workers** | 172.1s | **2.90 jobs/s** | 4.78s / **7.53s** | 108.5 / 105.4 jobs/s (`14–21ms` / `2.17–2.18s`) | `0f / 0t` |
 
 ### Part B: Steady-State 5x3 Matrix (500 Unique Connections, 0 LLM Calls)
 

@@ -30,12 +30,12 @@ COLORS = ["#64748b", "#3b82f6", "#10b981"]
 
 def main() -> None:
     plt.style.use("seaborn-v0_8-whitegrid")
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5), dpi=150)
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(16, 5), dpi=150)
 
     x = np.arange(len(CONFIGS))
     width = 0.25
 
-    # Panel 1: Throughput (jobs/s)
+    # Panel 1: Steady-State Throughput (jobs/s)
     for idx, (label, vals) in enumerate(THROUGHPUT.items()):
         bars = ax1.bar(x + (idx - 1) * width, vals, width, label=label, color=COLORS[idx])
         for bar in bars:
@@ -46,17 +46,17 @@ def main() -> None:
                 f"{h:.0f}",
                 ha="center",
                 va="bottom",
-                fontsize=8,
+                fontsize=7.5,
             )
 
-    ax1.set_title("Steady-State Throughput (500 Unique Connections)", fontsize=11, fontweight="bold")
+    ax1.set_title("Steady-State Throughput (500 Conns)", fontsize=10.5, fontweight="bold")
     ax1.set_ylabel("Throughput (jobs / sec)")
     ax1.set_xticks(x)
-    ax1.set_xticklabels(CONFIGS, fontsize=9)
+    ax1.set_xticklabels(CONFIGS, fontsize=8.5)
     ax1.set_ylim(0, 132)
-    ax1.legend(frameon=True)
+    ax1.legend(frameon=True, fontsize=8)
 
-    # Panel 2: Median Latency (p50 ms)
+    # Panel 2: Median Per-Job Latency (p50 ms)
     for idx, (label, vals) in enumerate(P50_MS.items()):
         bars = ax2.bar(x + (idx - 1) * width, vals, width, label=label, color=COLORS[idx])
         for bar in bars:
@@ -67,18 +67,38 @@ def main() -> None:
                 f"{h}ms",
                 ha="center",
                 va="bottom",
-                fontsize=8,
+                fontsize=7.5,
             )
 
-    ax2.set_title("Median Per-Job Latency (p50 ms, Lower is Better)", fontsize=11, fontweight="bold")
+    ax2.set_title("Steady-State Median Latency (p50 ms)", fontsize=10.5, fontweight="bold")
     ax2.set_ylabel("Latency (ms)")
     ax2.set_xticks(x)
-    ax2.set_xticklabels(CONFIGS, fontsize=9)
+    ax2.set_xticklabels(CONFIGS, fontsize=8.5)
     ax2.set_ylim(0, 76)
-    ax2.legend(frameon=True)
+    ax2.legend(frameon=True, fontsize=8)
+
+    # Panel 3: vLLM Cold-Start & Tuned Tail Latency (p50 vs p99)
+    p3_labels = ["vLLM Cold\n(3w)", "vLLM Cold\n(6w)", "Cached\n(3w)", "Cached\n(6w)"]
+    p3_x = np.arange(len(p3_labels))
+    p50_sec = [4.765, 4.782, 0.009, 0.021]
+    p99_sec = [7.444, 7.530, 1.909, 2.171]
+
+    b1 = ax3.bar(p3_x - 0.18, p50_sec, 0.36, label="p50", color="#3b82f6")
+    b2 = ax3.bar(p3_x + 0.18, p99_sec, 0.36, label="p99 (tail)", color="#ef4444")
+    for bar in list(b1) + list(b2):
+        h = bar.get_height()
+        lbl = f"{h:.2f}s" if h >= 0.1 else f"{int(h * 1000)}ms"
+        ax3.text(bar.get_x() + bar.get_width() / 2, h + 0.15, lbl, ha="center", va="bottom", fontsize=7.5)
+
+    ax3.set_title("p50 vs. p99 Tail Latency (500 Conns)", fontsize=10.5, fontweight="bold")
+    ax3.set_ylabel("Latency (seconds)")
+    ax3.set_xticks(p3_x)
+    ax3.set_xticklabels(p3_labels, fontsize=8.5)
+    ax3.set_ylim(0, 8.8)
+    ax3.legend(frameon=True, fontsize=8)
 
     fig.suptitle(
-        "AI Webscraper — 500-Connection Worker Optimization Benchmarks (0 Failures / 15,000 Jobs)",
+        "AI Webscraper — 500-Connection Benchmarks (0 Failures / 18,000 Total Jobs)",
         fontsize=12,
         fontweight="bold",
         y=1.02,

@@ -50,6 +50,7 @@ def _parse_round(output: str, header: str) -> dict[str, str]:
     rps = re.search(r"Throughput:\s*([\d.]+)", chunk)
     q = re.search(r"Peak Redis Queue:\s*(\d+)", chunk)
     p50 = re.search(r"p50=(\d+ms)", chunk)
+    p99 = re.search(r"p99=(\d+ms)", chunk)
     failed = re.search(r"'failed':\s*(\d+)", chunk)
     timed_out = re.search(r"'timed_out':\s*(\d+)", chunk)
     f_count = int(failed.group(1)) if failed else -1
@@ -58,6 +59,7 @@ def _parse_round(output: str, header: str) -> dict[str, str]:
         "wall": wall.group(1) if wall else "?",
         "rps": rps.group(1) if rps else "?",
         "p50": p50.group(1) if p50 else "?",
+        "p99": p99.group(1) if p99 else "?",
         "q": q.group(1) if q else "?",
         "err": f"{f_count}f/{t_count}t",
     }
@@ -118,7 +120,7 @@ def main() -> None:
     RESULTS_MD.write_text(
         "# Benchmark Results (vLLM Qwen2.5-7B-AWQ)\n\n"
         "## Part A: vLLM Cold-Start LLM Calls (500 Unique Connections, 3 & 6 Workers)\n\n"
-        "| Config | Workers | Cold Start Wall | Throughput | p50 | Errors |\n"
+        "| Config | Workers | Cold Start Wall | Throughput | p50 / p99 | Errors |\n"
         "|---|---:|---|---|---|---|\n",
         encoding="utf-8",
     )
@@ -134,7 +136,7 @@ def main() -> None:
             tag=f"llm_{n_w}w",
         )
         r1 = _parse_round(out, "Round 1: Cold Start")
-        row = f"| All 3 Combined (8) | {n_w} | {r1['wall']} | {r1['rps']}/s | {r1['p50']} | {r1['err']} |\n"
+        row = f"| All 3 Combined (8) | {n_w} | {r1['wall']} | {r1['rps']}/s | {r1['p50']} / {r1['p99']} | {r1['err']} |\n"
         with RESULTS_MD.open("a", encoding="utf-8") as f:
             f.write(row)
         print(f"  -> {row.strip()}", flush=True)
@@ -143,7 +145,7 @@ def main() -> None:
     with RESULTS_MD.open("a", encoding="utf-8") as f:
         f.write(
             "\n## Part B: 500-Connection Steady-State Matrix (5 Configs x 1, 3, 6 Workers)\n\n"
-            "| Config | Workers | Unchanged (jobs/s / p50 / Q) | Mutated (jobs/s / p50 / Q) | Errors |\n"
+            "| Config | Workers | Unchanged (jobs/s / p50 / p99 / Q) | Mutated (jobs/s / p50 / p99 / Q) | Errors |\n"
             "|---|---:|---|---|---|\n"
         )
 
@@ -163,8 +165,8 @@ def main() -> None:
             r3 = _parse_round(out, "Round 3: Mutated")
             row = (
                 f"| {label} | {n_w} "
-                f"| {r2['rps']}/s / {r2['p50']} / Q:{r2['q']} "
-                f"| {r3['rps']}/s / {r3['p50']} / Q:{r3['q']} "
+                f"| {r2['rps']}/s / {r2['p50']} / {r2['p99']} / Q:{r2['q']} "
+                f"| {r3['rps']}/s / {r3['p50']} / {r3['p99']} / Q:{r3['q']} "
                 f"| {r3['err']} |\n"
             )
             with RESULTS_MD.open("a", encoding="utf-8") as f:
