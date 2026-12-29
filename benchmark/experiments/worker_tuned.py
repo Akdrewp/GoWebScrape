@@ -108,7 +108,9 @@ async def _execute_tuned(
         return
 
     try:
-        result = run_declarative_extractor(json.loads(active_extractor.code), raw_data)
+        result = run_declarative_extractor(
+            json.loads(active_extractor.code), raw_data, target_schema=schema.json_schema
+        )
         if validate_against_schema(result, schema.json_schema):
             raise ValueError("Validation failed")
     except Exception:

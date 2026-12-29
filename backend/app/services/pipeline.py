@@ -25,6 +25,7 @@ from app.domain.models import (
     utcnow,
 )
 from app.repositories.base import RepositoryBundle
+from app.services.diagnostics import log_extractor_failure
 from app.services.extractor import run_declarative_extractor
 from app.services.llm import build_chat_model
 from app.services.validator import validate_against_schema
@@ -89,9 +90,11 @@ def _strip_json_fences(text: str) -> str:
     return text
 
 
-def _run_spec_json(spec_json: str, raw_data: str) -> dict[str, Any]:
+def _run_spec_json(
+    spec_json: str, raw_data: str, target_schema: dict[str, Any] | None = None
+) -> dict[str, Any]:
     spec = json.loads(spec_json)
-    return run_declarative_extractor(spec, raw_data)
+    return run_declarative_extractor(spec, raw_data, target_schema=target_schema)
 
 
 def fetch_resource(state: PipelineState) -> dict:
@@ -131,7 +134,7 @@ def run_extractor(state: PipelineState) -> dict:
     if not spec_json:
         return {"extractor_ok": False, "extractor_error": "No cached extractor yet"}
     try:
-        result = _run_spec_json(spec_json, state["raw_data"])
+        result = _run_spec_json(spec_json, state["raw_data"], target_schema=state["schema"])
         errors = validate_against_schema(result, state["schema"])
         if errors:
             return {"extractor_ok": False, "extractor_error": "; ".join(errors)}
@@ -166,6 +169,10 @@ def generate_extractor(state: PipelineState) -> dict:
         feedback = ""
         if last_error:
             feedback = f"\nPrevious attempt failed with error: {last_error}\n"
+            if "expected boolean, got str" in last_error:
+                feedback += 'HINT: Add `"transform": "to_bool"` to boolean fields extracted from text.\n'
+            if "expected number, got str" in last_error or "expected integer, got str" in last_error:
+                feedback += 'HINT: Add `"transform": "to_float"` or `"to_int"` to numeric fields extracted from text.\n'
             if last_spec:
                 feedback += f"Previous broken extractor spec:\n{last_spec}\nFix the spec above.\n"
 
@@ -214,6 +221,7 @@ def generate_extractor(state: PipelineState) -> dict:
             "Return ONLY a single valid JSON object (inside ```json ... ```), with no explanation.\n"
             "Supported rule keys: `path` (dot-path for JSON), `selector` (CSS selector for HTML/XML), "
             "`attr` (optional HTML attribute like `href`), `const` (static string when not in source), "
+            "`equals` / `contains` / `not_contains` (explicit boolean match), "
             "`each` (nested field map for arrays), `all: true` (array of primitives), and optional `transform` "
             "(`trim`, `strip_html`, `to_float`, `to_int`, `to_bool`).\n"
             f"{format_example}"
@@ -224,11 +232,16 @@ def generate_extractor(state: PipelineState) -> dict:
 
         response = llm.invoke(prompt)
         raw_content = response.content if isinstance(response.content, str) else str(response.content)
+        usage = getattr(response, "usage_metadata", None) or {}
+        meta = getattr(response, "response_metadata", None) or {}
+        prompt_tokens = usage.get("input_tokens")
+        completion_tokens = usage.get("output_tokens")
+        finish_reason = meta.get("finish_reason")
         spec_str = _strip_json_fences(raw_content)
 
         try:
             spec = json.loads(spec_str)
-            result = run_declarative_extractor(spec, state["raw_data"])
+            result = run_declarative_extractor(spec, state["raw_data"], target_schema=state["schema"])
             errors = validate_against_schema(result, state["schema"])
             if errors:
                 raise ValueError(
@@ -247,6 +260,15 @@ def generate_extractor(state: PipelineState) -> dict:
         except Exception as exc:
             last_error = f"{type(exc).__name__}: {exc}"
             last_spec = spec_str
+            log_extractor_failure(
+                source_type="json" if is_json else "html",
+                attempt_num=attempt,
+                raw_llm_output=raw_content,
+                exc=exc,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                finish_reason=finish_reason,
+            )
             logger.warning("Extractor generation attempt %d/%d failed: %s", attempt, max_attempts, last_error)
 
     raise RuntimeError(f"Failed to generate a valid extractor after {max_attempts} attempts: {last_error}")

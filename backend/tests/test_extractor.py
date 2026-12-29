@@ -81,3 +81,33 @@ def test_html_declarative_extractor_and_transforms() -> None:
             {"name": "Dock", "price": 89.0, "in_stock": False},
         ],
     }
+
+
+def test_explicit_match_rules_and_schema_coercion() -> None:
+    raw = (
+        "<html><body>"
+        "<div class='item'><span class='price'>$1,299.50</span>"
+        "<span class='status'>In Stock</span><span class='qty'>42 units</span></div>"
+        "</body></html>"
+    )
+    schema = {
+        "type": "object",
+        "properties": {
+            "price": {"type": "number"},
+            "qty": {"type": "integer"},
+            "available": {"type": "boolean"},
+            "exact_match": {"type": "boolean"},
+        },
+    }
+    # No explicit transforms needed for price/qty/available; explicit equals rule for exact_match
+    spec = {
+        "format": "html",
+        "fields": {
+            "price": {"selector": ".price"},
+            "qty": {"selector": ".qty"},
+            "available": {"selector": ".status"},
+            "exact_match": {"selector": ".status", "equals": "In Stock"},
+        },
+    }
+    out = run_declarative_extractor(spec, raw, target_schema=schema)
+    assert out == {"price": 1299.5, "qty": 42, "available": True, "exact_match": True}

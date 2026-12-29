@@ -271,6 +271,74 @@ def _print_round(label: str, stats: dict[str, Any]) -> None:
     )
 
 
+PRESEED_SPECS: dict[str, dict[str, Any]] = {
+    "json-jobs": {
+        "format": "json",
+        "fields": {
+            "board": {"path": "board"},
+            "openings": {
+                "path": "openings",
+                "each": {
+                    "role": {"path": "role"},
+                    "team": {"path": "team"},
+                    "link": {"path": "link"},
+                },
+            },
+        },
+    },
+    "html-catalog": {
+        "format": "html",
+        "fields": {
+            "shop": {"selector": "h1.shop"},
+            "items": {
+                "selector": "div.item",
+                "each": {
+                    "name": {"selector": ".item-name"},
+                    "price": {"selector": ".item-price", "transform": "to_float"},
+                    "in_stock": {"selector": ".item-avail", "transform": "to_bool"},
+                },
+            },
+        },
+    },
+    "json-status": {
+        "format": "json",
+        "fields": {
+            "service": {"path": "service"},
+            "region": {"path": "region"},
+            "healthy": {"path": "healthy"},
+            "latency_ms": {"path": "latency_ms"},
+        },
+    },
+}
+
+
+def _preseed_extractors_in_db(conn_kinds: list[tuple[str, str]]) -> None:
+    """Insert declarative extractor specs directly into Postgres for steady-state benchmarking."""
+    import asyncio
+    import sys
+    from pathlib import Path
+    from uuid import UUID
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+    from app.domain.models import ExtractorCreate
+    from app.repositories.postgres.db import SessionLocal, engine
+    from app.repositories.postgres.repos import PostgresRepositoryBundle
+
+    async def _seed() -> None:
+        async with SessionLocal() as session:
+            repos = PostgresRepositoryBundle(session)
+            for cid, kind in conn_kinds:
+                await repos.extractors.save_new_active(
+                    ExtractorCreate(
+                        connection_id=UUID(cid),
+                        code=json.dumps(PRESEED_SPECS[kind]),
+                    )
+                )
+        await engine.dispose()
+
+    asyncio.run(_seed())
+
+
 def main() -> None:
     global _content_version
 
@@ -278,6 +346,11 @@ def main() -> None:
     parser.add_argument("--connections", type=int, default=12, help="Number of unique connections to create")
     parser.add_argument("--timeout", type=float, default=300.0, help="Per-round drain timeout in seconds")
     parser.add_argument("--api", default=API_BASE, help="Backend API base URL")
+    parser.add_argument(
+        "--preseed-extractors",
+        action="store_true",
+        help="Pre-seed declarative extractors in Postgres to benchmark steady-state bursts without LLM cold starts",
+    )
     args = parser.parse_args()
 
     mock_server = _start_mock_server()
@@ -312,6 +385,7 @@ def main() -> None:
                 schema_ids[kind] = s["id"]
                 created_schemas.append(s["id"])
 
+            conn_kinds: list[tuple[str, str]] = []
             for i in range(args.connections):
                 kind = kinds[i % len(kinds)]
                 res = api.post(
@@ -335,10 +409,17 @@ def main() -> None:
                     },
                 ).json()
                 created_conns.append(conn["id"])
+                conn_kinds.append((conn["id"], kind))
 
-            # Round 1: Cold start (LLM generates unique declarative extractor for each connection)
-            r1 = _fire_burst_and_wait(args.api, created_conns, expected_run_count=1, rds=rds, timeout_s=args.timeout)
-            _print_round("Round 1: Cold Start (Extractor Generation)", r1)
+            if args.preseed_extractors:
+                _preseed_extractors_in_db(conn_kinds)
+                # Round 1 (pre-seeded): Initial cached extractor burst (0 LLM calls)
+                r1 = _fire_burst_and_wait(args.api, created_conns, expected_run_count=1, rds=rds, timeout_s=args.timeout)
+                _print_round("Round 1: Initial Cached Burst (Pre-seeded)", r1)
+            else:
+                # Round 1: Cold start (LLM generates unique declarative extractor for each connection)
+                r1 = _fire_burst_and_wait(args.api, created_conns, expected_run_count=1, rds=rds, timeout_s=args.timeout)
+                _print_round("Round 1: Cold Start (Extractor Generation)", r1)
 
             # Round 2: Unchanged burst (should be 0 LLM calls, fast hash short-circuit)
             r2 = _fire_burst_and_wait(args.api, created_conns, expected_run_count=2, rds=rds, timeout_s=args.timeout)
